@@ -95,7 +95,13 @@ export async function initSystemMessages() {
         }),
     };
 
-    Object.assign(system_messages, result);
+    // Replace the cache instead of reusing any object references from a previous
+    // initialization. Callers get their own deep copies of every template.
+    const nextSystemMessages = structuredClone(result);
+    for (const key of Object.keys(system_messages)) {
+        delete system_messages[key];
+    }
+    Object.assign(system_messages, nextSystemMessages);
 
     /** @type {ChatMessage} */
     const safetyMessage = {
@@ -106,7 +112,7 @@ export async function initSystemMessages() {
         send_date: getMessageTimeStamp(),
         mes: t`You deleted a character/chat and arrived back here for safety reasons! Pick another character!`,
     };
-    SAFETY_CHAT.splice(0, SAFETY_CHAT.length, safetyMessage);
+    SAFETY_CHAT.splice(0, SAFETY_CHAT.length, structuredClone(safetyMessage));
 }
 
 
@@ -120,13 +126,17 @@ export async function initSystemMessages() {
  * @returns {ChatMessage} System message object
  */
 export function getSystemMessageByType(type, text, extra = {}) {
-    const systemMessage = system_messages[type];
+    const systemMessage = Object.hasOwn(system_messages, type) ? system_messages[type] : undefined;
 
     if (!systemMessage) {
         return;
     }
 
-    const newMessage = { ...systemMessage, send_date: getMessageTimeStamp() };
+    // Deep-clone the template so the returned message and any nested objects
+    // (notably `extra`) cannot be mutated through, or leak state back into,
+    // the shared cache. This also keeps each read independent from every other.
+    const newMessage = structuredClone(systemMessage);
+    newMessage.send_date = getMessageTimeStamp();
 
     if (text) {
         newMessage.mes = text;
@@ -140,12 +150,14 @@ export function getSystemMessageByType(type, text, extra = {}) {
         newMessage.mes = getMacrosHelp();
     }
 
-    if (!newMessage.extra || typeof newMessage.extra !== 'object') {
-        newMessage.extra = {};
-    }
+    const templateExtra = newMessage.extra && typeof newMessage.extra === 'object'
+        ? newMessage.extra
+        : {};
+    const extraCopy = extra && typeof extra === 'object' ? structuredClone(extra) : {};
 
-    newMessage.extra = Object.assign(newMessage.extra, extra);
-    newMessage.extra.type = type;
+    // Build the merged object separately and only attach it once it is complete.
+    // A failure here cannot leave the shared template partially modified.
+    newMessage.extra = { ...templateExtra, ...extraCopy, type };
     return newMessage;
 }
 
@@ -157,6 +169,9 @@ export function getSystemMessageByType(type, text, extra = {}) {
  */
 export function sendSystemMessage(type, text, extra = {}) {
     const newMessage = getSystemMessageByType(type, text, extra);
+    if (!newMessage) {
+        return;
+    }
     chat.push(newMessage);
     addOneMessage(newMessage);
     setSendButtonState(false);

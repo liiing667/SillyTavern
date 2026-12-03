@@ -7094,7 +7094,9 @@ export function resetChatState() {
     //unsets expected chid before reloading (related to getCharacters/printCharacters from using old arrays)
     setCharacterId(undefined);
     // sets up system user to tell user about having deleted a character
-    chat.splice(0, chat.length, ...SAFETY_CHAT);
+    // Give the new chat its own copy so mutating a message cannot leak back
+    // into the safety template or reappear when the character/chat changes.
+    chat.splice(0, chat.length, ...structuredClone(SAFETY_CHAT));
     // resets chat metadata
     chat_metadata = {};
     // resets the characters array, forcing getcharacters to reset

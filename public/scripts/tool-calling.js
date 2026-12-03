@@ -900,15 +900,18 @@ export class ToolManager {
         if (!Array.isArray(invocations) || invocations.length === 0) {
             return;
         }
+        // Each tool-calling turn gets its own system message. Copy the invocation
+        // data into the message so later turns cannot mutate a previous message.
+        const messageInvocations = structuredClone(invocations);
         const message = {
             name: systemUserName,
             force_avatar: system_avatar,
             is_system: true,
             is_user: false,
-            mes: ToolManager.#formatToolInvocationMessage(invocations),
+            mes: ToolManager.#formatToolInvocationMessage(messageInvocations),
             extra: {
                 isSmallSys: true,
-                tool_invocations: invocations,
+                tool_invocations: messageInvocations,
                 api: getGeneratingApi(),
                 model: getGeneratingModel(),
             },
