@@ -815,9 +815,23 @@ async function rearrangeChat(chat, _contextSize, _abort, type) {
             return;
         }
 
-        // Get the most relevant messages, excluding the last few
-        const queryResults = await queryCollection(chatId, queryText, settings.insert);
-        const queryHashes = queryResults.hashes.filter(onlyUnique);
+        // Get the most relevant messages, excluding the last few.
+        // Over-fetch candidates on a recall budget (insert + protect) so that retained
+        // messages filtered out below can't starve the injection down to zero,
+        // then truncate to the requested amount after filtering.
+        const recallBudget = Math.max(1, settings.insert + settings.protect);
+        const queryResults = await queryCollection(chatId, queryText, recallBudget);
+        const queryHashes = Array.isArray(queryResults?.hashes) ? queryResults.hashes.filter(onlyUnique) : [];
+        console.debug(`Vectors: Recall budget is ${recallBudget} (insert: ${settings.insert}, protect: ${settings.protect}). Got ${queryHashes.length} candidates from collection ${chatId}.`);
+
+        // The query above is async: the user (or another tab) may have switched the
+        // character/chat while it was in flight. Never inject candidates that were
+        // recalled for a stale chat identity into the current context.
+        if (getCurrentChatId() !== chatId) {
+            console.debug(`Vectors: Chat identity changed during recall (${chatId} -> ${getCurrentChatId()}). Discarding ${queryHashes.length} stale candidates.`);
+            return;
+        }
+
         const queriedMessages = [];
         const insertedHashes = new Set();
         const retainMessages = chat.slice(-settings.protect);
@@ -837,20 +851,25 @@ async function rearrangeChat(chat, _contextSize, _abort, type) {
         // Order is reversed because more relevant are at the lower indices
         queriedMessages.sort((a, b) => queryHashes.indexOf(getStringHash(substituteParams(b.mes))) - queryHashes.indexOf(getStringHash(substituteParams(a.mes))));
 
-        // Remove queried messages from the original chat array
+        // Keep only the most relevant messages within the insertion budget.
+        // More relevant messages are sorted to the end of the array.
+        const injectedMessages = settings.insert > 0 ? queriedMessages.slice(-settings.insert) : [];
+        console.debug(`Vectors: ${queriedMessages.length} candidates passed the retain filter. Injecting ${injectedMessages.length} of ${settings.insert} requested.`);
+
+        // Remove injected messages from the original chat array
         for (const message of chat) {
-            if (queriedMessages.includes(message)) {
+            if (injectedMessages.includes(message)) {
                 chat.splice(chat.indexOf(message), 1);
             }
         }
 
-        if (queriedMessages.length === 0) {
+        if (injectedMessages.length === 0) {
             console.debug('Vectors: No relevant messages found');
             return;
         }
 
         // Format queried messages into a single string
-        const insertedText = getPromptText(queriedMessages);
+        const insertedText = getPromptText(injectedMessages);
         setExtensionPrompt(EXTENSION_PROMPT_TAG, insertedText, settings.position, settings.depth, settings.include_wi);
     } catch (error) {
         toastr.error('Generation interceptor aborted. Check browser console for more details.', 'Vector Storage');
