@@ -9,6 +9,7 @@ import {
     abortStatusCheck,
     cancelStatusCheck,
     characters,
+    checkExtensionPromptFilter,
     event_types,
     eventSource,
     extension_prompt_roles,
@@ -1387,7 +1388,7 @@ async function preparePromptsForChatCompletion({ scenario, charPersonality, name
 
     // Tavern Extras - Summary
     const summary = extensionPrompts['1_memory'];
-    if (summary && summary.value) systemPrompts.push({
+    if (summary && summary.value && await checkExtensionPromptFilter(summary)) systemPrompts.push({
         role: getPromptRole(summary.role),
         content: summary.value,
         identifier: 'summary',
@@ -1396,7 +1397,7 @@ async function preparePromptsForChatCompletion({ scenario, charPersonality, name
 
     // Authors Note
     const authorsNote = extensionPrompts['2_floating_prompt'];
-    if (authorsNote && authorsNote.value) systemPrompts.push({
+    if (authorsNote && authorsNote.value && await checkExtensionPromptFilter(authorsNote)) systemPrompts.push({
         role: getPromptRole(authorsNote.role),
         content: authorsNote.value,
         identifier: 'authorsNote',
@@ -1405,7 +1406,7 @@ async function preparePromptsForChatCompletion({ scenario, charPersonality, name
 
     // Vectors Memory
     const vectorsMemory = extensionPrompts['3_vectors'];
-    if (vectorsMemory && vectorsMemory.value) systemPrompts.push({
+    if (vectorsMemory && vectorsMemory.value && await checkExtensionPromptFilter(vectorsMemory)) systemPrompts.push({
         role: 'system',
         content: vectorsMemory.value,
         identifier: 'vectorsMemory',
@@ -1413,7 +1414,7 @@ async function preparePromptsForChatCompletion({ scenario, charPersonality, name
     });
 
     const vectorsDataBank = extensionPrompts['4_vectors_data_bank'];
-    if (vectorsDataBank && vectorsDataBank.value) systemPrompts.push({
+    if (vectorsDataBank && vectorsDataBank.value && await checkExtensionPromptFilter(vectorsDataBank)) systemPrompts.push({
         role: getPromptRole(vectorsDataBank.role),
         content: vectorsDataBank.value,
         identifier: 'vectorsDataBank',
@@ -1422,7 +1423,7 @@ async function preparePromptsForChatCompletion({ scenario, charPersonality, name
 
     // Smart Context (ChromaDB)
     const smartContext = extensionPrompts.chromadb;
-    if (smartContext && smartContext.value) systemPrompts.push({
+    if (smartContext && smartContext.value && await checkExtensionPromptFilter(smartContext)) systemPrompts.push({
         role: 'system',
         content: smartContext.value,
         identifier: 'smartContext',
@@ -1453,8 +1454,7 @@ async function preparePromptsForChatCompletion({ scenario, charPersonality, name
             if (!extensionPrompts[key].value) continue;
             if (![extension_prompt_types.BEFORE_PROMPT, extension_prompt_types.IN_PROMPT].includes(prompt.position)) continue;
 
-            const hasFilter = typeof prompt.filter === 'function';
-            if (hasFilter && !await prompt.filter()) continue;
+            if (!await checkExtensionPromptFilter(prompt)) continue;
 
             systemPrompts.push({
                 identifier: key.replace(/\W/g, '_'),

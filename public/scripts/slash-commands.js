@@ -3926,6 +3926,11 @@ export function processChatSlashCommands() {
 
         const prefixedId = `${SCRIPT_PROMPT_KEY}${id}`;
         const filterClosure = reviveFilterClosure();
+        if (inject.filter && !filterClosure) {
+            console.warn('Skipping script injection with an invalid filter', id);
+            continue;
+        }
+
         const filter = filterClosure ? closureToFilter(filterClosure) : null;
         console.log('Adding script injection', id);
         setExtensionPrompt(prefixedId, inject.value, inject.position, inject.depth, inject.scan, inject.role, filter);

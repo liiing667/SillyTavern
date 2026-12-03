@@ -3238,8 +3238,7 @@ async function getAllExtensionPrompts() {
             continue;
         }
 
-        const hasFilter = typeof prompt.filter === 'function';
-        if (hasFilter && !await prompt.filter()) {
+        if (!await checkExtensionPromptFilter(prompt)) {
             continue;
         }
 
@@ -3247,6 +3246,26 @@ async function getAllExtensionPrompts() {
     }
 
     return substituteParams(values.join('\n'));
+}
+
+/**
+ * Checks whether an extension prompt passes its own filter.
+ * Filters are evaluated when the prompt is published, not when it is set.
+ * A failing filter results in the prompt being skipped without affecting other prompts.
+ * @param {Object} prompt Extension prompt object.
+ * @returns {Promise<boolean>} Whether the prompt should be published.
+ */
+export async function checkExtensionPromptFilter(prompt) {
+    if (!prompt || typeof prompt.filter !== 'function') {
+        return true;
+    }
+
+    try {
+        return Boolean(await prompt.filter());
+    } catch (error) {
+        console.error('Error evaluating extension prompt filter', error);
+        return false;
+    }
 }
 
 /**
@@ -3265,13 +3284,11 @@ export async function getExtensionPromptByName(moduleName) {
         return '';
     }
 
-    const hasFilter = typeof prompt.filter === 'function';
-
-    if (hasFilter && !await prompt.filter()) {
+    if (!await checkExtensionPromptFilter(prompt)) {
         return '';
     }
 
-    return substituteParams(prompt.value);
+    return substituteParams(prompt.value ?? '');
 }
 
 /**
@@ -3299,21 +3316,21 @@ export function getExtensionPromptMaxDepth() {
  * @returns {Promise<string>} Extension prompt
  */
 export async function getExtensionPrompt(position = extension_prompt_types.IN_PROMPT, depth = undefined, separator = '\n', role = undefined, wrap = true) {
-    const filterByFunction = async (prompt) => {
-        const hasFilter = typeof prompt.filter === 'function';
-        if (hasFilter && !await prompt.filter()) {
-            return false;
-        }
-        return true;
-    };
-    const promptPromises = Object.keys(extension_prompts)
+    const promptCandidates = Object.keys(extension_prompts)
         .sort()
         .map((x) => extension_prompts[x])
         .filter(x => x.position == position && x.value)
         .filter(x => depth === undefined || x.depth === undefined || x.depth === depth)
-        .filter(x => role === undefined || x.role === undefined || x.role === role)
-        .filter(filterByFunction);
-    const prompts = await Promise.all(promptPromises);
+        .filter(x => role === undefined || x.role === undefined || x.role === role);
+
+    // Resolve all filters before composing the prompt so a failing filter can't
+    // publish only a part of the injected context.
+    const prompts = [];
+    for (const prompt of promptCandidates) {
+        if (await checkExtensionPromptFilter(prompt)) {
+            prompts.push(prompt);
+        }
+    }
 
     let values = prompts.map(x => x.value.trim()).join(separator);
     if (wrap && values.length && !values.startsWith(separator)) {
@@ -5335,6 +5352,12 @@ export async function Generate(type, { automatic_trigger, force_name2, quiet_pro
 
         showStopButton();
 
+        /** @param {string} key Extension prompt key */
+        const getFilteredExtensionPromptValue = async (key) => {
+            const prompt = extension_prompts[key];
+            return prompt && (await checkExtensionPromptFilter(prompt)) ? prompt.value || '' : '';
+        };
+
         //set array object for prompt token itemization of this message
         let currentArrayEntry = Number(thisPromptBits.length - 1);
         let additionalPromptStuff = {
@@ -5343,11 +5366,11 @@ export async function Generate(type, { automatic_trigger, force_name2, quiet_pro
             mesId: getNextMessageId(type),
             allAnchors: await getAllExtensionPrompts(),
             chatInjects: injectedIndices?.map(index => arrMes[arrMes.length - index - 1])?.join('') || '',
-            summarizeString: (extension_prompts['1_memory']?.value || ''),
-            authorsNoteString: (extension_prompts['2_floating_prompt']?.value || ''),
-            smartContextString: (extension_prompts.chromadb?.value || ''),
-            chatVectorsString: (extension_prompts['3_vectors']?.value || ''),
-            dataBankVectorsString: (extension_prompts['4_vectors_data_bank']?.value || ''),
+            summarizeString: await getFilteredExtensionPromptValue('1_memory'),
+            authorsNoteString: await getFilteredExtensionPromptValue('2_floating_prompt'),
+            smartContextString: await getFilteredExtensionPromptValue('chromadb'),
+            chatVectorsString: await getFilteredExtensionPromptValue('3_vectors'),
+            dataBankVectorsString: await getFilteredExtensionPromptValue('4_vectors_data_bank'),
             worldInfoString: worldInfoString,
             storyString: storyString,
             beforeScenarioAnchor: beforeScenarioAnchor,
