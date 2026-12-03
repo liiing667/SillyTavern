@@ -188,7 +188,12 @@ export function registerEnvMacros() {
         category: MacroCategory.CHARACTER,
         description: 'Original message content for {{original}} substitution in in character prompt overrides.',
         returns: 'Original message content.',
-        handler: ({ env }) => {
+        handler: ({ env, rawOriginal }) => {
+            // Preserve the macro when no original source is available for this
+            // evaluation run, so role templates keep their initial content.
+            if (env.functions?.originalUnavailable || typeof env.functions?.original !== 'function') {
+                return rawOriginal || '{{original}}';
+            }
             const value = env.functions.original();
             return value;
         },

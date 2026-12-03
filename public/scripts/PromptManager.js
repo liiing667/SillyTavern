@@ -1271,17 +1271,25 @@ class PromptManager {
      * Enriches a generic object, creating a new prompt object in the process
      *
      * @param {Partial<Prompt>} prompt - Prompt object
-     * @param original
+     * @param {string|null} [original=null] - Original preset content exposed to the
+     * {{original}} macro. When null, any {{original}} macro in the prompt is kept
+     * untouched so the stored template never loses its initial role content.
      * @returns {Prompt} An object with "role" and "content" properties
      */
     preparePrompt(prompt, original = null) {
         const groupMembers = this.getActiveGroupCharacters();
+        // Always operate on a fresh copy so substitution results can never be
+        // written back into the stored preset/template (including failure and
+        // retry branches).
         const preparedPrompt = new Prompt(prompt);
 
         if (typeof original === 'string') {
             if (0 < groupMembers.length) preparedPrompt.content = substituteParams(prompt.content ?? '', { original, groupOverride: groupMembers.join(', ') });
             else preparedPrompt.content = substituteParams(prompt.content, { original });
         } else {
+            // No original source: the engine-level {{original}} fallback keeps
+            // the macro syntax intact while ordinary variables and preset
+            // combinations are still substituted.
             if (0 < groupMembers.length) preparedPrompt.content = substituteParams(prompt.content ?? '', { groupOverride: groupMembers.join(', ') });
             else preparedPrompt.content = substituteParams(prompt.content);
         }

@@ -670,6 +670,73 @@ test.describe('MacroEngine', () => {
         });
     });
 
+    test.describe('{{original}} role-content macro', () => {
+        /**
+         * Evaluates input with an explicit original source passed to the env builder.
+         */
+        async function evaluateWithOriginal(page, input, original) {
+            return page.evaluate(async ({ input, original }) => {
+                /** @type {import('../../public/scripts/macros/engine/MacroEngine.js')} */
+                const { MacroEngine } = await import('./scripts/macros/engine/MacroEngine.js');
+                /** @type {import('../../public/scripts/macros/engine/MacroEnvBuilder.js').MacroEnvRawContext} */
+                const { MacroEnvBuilder } = await import('./scripts/macros/engine/MacroEnvBuilder.js');
+
+                const rawEnv = {
+                    content: input,
+                    name1Override: 'User',
+                    name2Override: 'Character',
+                    ...(original !== undefined ? { original } : {}),
+                };
+                const env = MacroEnvBuilder.buildFromRawEnv(rawEnv);
+                return MacroEngine.evaluate(input, env);
+            }, { input, original });
+        }
+
+        test('substitutes the provided original content', async ({ page }) => {
+            const output = await evaluateWithOriginal(page, 'Role prompt: {{original}}', 'PRESET_TEXT');
+            expect(output).toBe('Role prompt: PRESET_TEXT');
+        });
+
+        test('is one-shot: a second occurrence resolves to an empty string', async ({ page }) => {
+            const output = await evaluateWithOriginal(page, '{{original}}|{{original}}', 'ONCE');
+            expect(output).toBe('ONCE|');
+        });
+
+        test('keeps ordinary variable-style macros working alongside {{original}}', async ({ page }) => {
+            const output = await evaluateWithOriginal(page, '{{char}} says: {{original}}', 'HELLO');
+            expect(output).toBe('Character says: HELLO');
+        });
+
+        test('preserves the macro when no original source is supplied', async ({ page }) => {
+            const output = await evaluateWithOriginal(page, 'Keep {{original}} intact', undefined);
+            expect(output).toBe('Keep {{original}} intact');
+        });
+
+        test('preserves every {{original}} occurrence without an original source', async ({ page }) => {
+            const output = await evaluateWithOriginal(page, '{{original}} and {{original}}', undefined);
+            expect(output).toBe('{{original}} and {{original}}');
+        });
+
+        test('does not throw when no original source is supplied with other macros', async ({ page }) => {
+            const output = await evaluateWithOriginal(page, '{{char}} kept {{original}}', undefined);
+            expect(output).toBe('Character kept {{original}}');
+        });
+
+        test('simulates a preset processing chain without cross-role leakage', async ({ page }) => {
+            // First role: character template wrapping preset content
+            const roleOne = await evaluateWithOriginal(page, 'Role A [{{original}}]', 'PRESET_A');
+            expect(roleOne).toBe('Role A [PRESET_A]');
+
+            // Second role/source missing: the fresh evaluation must not see role A's text
+            const roleTwo = await evaluateWithOriginal(page, 'Role B [{{original}}]', undefined);
+            expect(roleTwo).toBe('Role B [{{original}}]');
+
+            // A retry with its own original source resolves independently
+            const retry = await evaluateWithOriginal(page, 'Retry [{{original}}]', 'PRESET_C');
+            expect(retry).toBe('Retry [PRESET_C]');
+        });
+    });
+
     test.describe('Deterministic pick macro', () => {
         /** Fixed chat ID hash used across all pick tests for deterministic behavior */
         const TEST_CHAT_ID_HASH = 123456;

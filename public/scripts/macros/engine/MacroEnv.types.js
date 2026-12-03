@@ -49,7 +49,11 @@
 
 /**
  * @typedef {Object} MacroEnvFunctions
- * @property {() => string} [original]
+ * @property {() => string} original - One-shot accessor for the original role/preset content
+ * passed to the evaluation run.
+ * @property {boolean} [originalUnavailable] - True when no original source was provided for
+ * the evaluation run; the {{original}} macro handler then keeps the raw macro syntax instead
+ * of erasing the initial role content.
  * @property {(text: string) => string} postProcess
  */
 

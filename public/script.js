@@ -249,7 +249,7 @@ import { BulkEditOverlay } from './scripts/BulkEditOverlay.js';
 import { initTextGenModels } from './scripts/textgen-models.js';
 import { appendFileContent, hasPendingFileAttachment, populateFileAttachment, decodeStyleTags, encodeStyleTags, isExternalMediaAllowed, preserveNeutralChat, restoreNeutralChat, formatCreatorNotes, initChatUtilities, addDOMPurifyHooks } from './scripts/chats.js';
 import { getPresetManager, initPresetManager } from './scripts/preset-manager.js';
-import { evaluateMacros, getLastMessageId, initMacros } from './scripts/macros.js';
+import { evaluateMacros, getLastMessageId, initMacros, MACRO_PRESERVE_TOKEN } from './scripts/macros.js';
 import { currentUser, setUserControls } from './scripts/user.js';
 import { POPUP_RESULT, POPUP_TYPE, Popup, callGenericPopup, fixToastrForDialogs } from './scripts/popup.js';
 import { renderTemplate, renderTemplateAsync } from './scripts/templates.js';
@@ -2873,6 +2873,12 @@ export function substituteParamsLegacy(content, _name1, _name2, _original, _grou
             originalSubstituted = true;
             return _original;
         };
+    } else {
+        // No original source was provided for this evaluation run. Keep the
+        // {{original}} macro untouched (the legacy regex engine restores the
+        // raw match) so role templates preserve their initial content instead
+        // of silently losing it during preset processing.
+        environment.original = MACRO_PRESERVE_TOKEN;
     }
 
     const getGroupValue = (includeMuted) => {
@@ -4686,10 +4692,19 @@ export async function Generate(type, { automatic_trigger, force_name2, quiet_pro
     // Prepare the system prompt for Text Completion APIs
     if (main_api !== 'openai') {
         if (power_user.sysprompt.enabled) {
-            system = power_user.prefer_character_prompt && system
-                ? substituteParams(system, { original: power_user.sysprompt.content ?? '' })
-                : baseChatReplace(power_user.sysprompt.content);
-            system = isInstruct ? substituteParams(system, { original: power_user.sysprompt.content ?? '' }) : system;
+            const originalSystemPrompt = power_user.sysprompt.content ?? '';
+            if (power_user.prefer_character_prompt && system) {
+                // Character prompt wraps the preset content via {{original}}.
+                // Run the full substitution exactly once so the one-shot
+                // {{original}} macro resolves to the preset content and
+                // ordinary macros/variables keep working.
+                system = substituteParams(system, { original: originalSystemPrompt });
+            } else {
+                // baseChatReplace performs the ordinary substitution pass.
+                // With no outer role template, any {{original}} in the preset
+                // is preserved by the no-original-source fallback.
+                system = baseChatReplace(originalSystemPrompt);
+            }
         } else {
             // Nullify if it's not enabled
             system = '';

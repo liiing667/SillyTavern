@@ -1497,8 +1497,12 @@ async function preparePromptsForChatCompletion({ scenario, charPersonality, name
     const isSystemPromptDisabled = promptManager.isPromptDisabledForActiveCharacter('main');
     if (systemPromptOverride && systemPrompt && systemPrompt.forbid_overrides !== true && !isSystemPromptDisabled) {
         const mainOriginalContent = systemPrompt.content;
-        systemPrompt.content = systemPromptOverride;
-        const mainReplacement = promptManager.preparePrompt(systemPrompt, mainOriginalContent);
+        // Build the override on a copy so the stored preset/template is never
+        // mutated with processed content (also protects retries and character
+        // switches from reusing another role's text).
+        const mainOverridePrompt = new Prompt(systemPrompt);
+        mainOverridePrompt.content = systemPromptOverride;
+        const mainReplacement = promptManager.preparePrompt(mainOverridePrompt, mainOriginalContent);
         prompts.override(mainReplacement, prompts.index('main'));
     }
 
@@ -1507,8 +1511,10 @@ async function preparePromptsForChatCompletion({ scenario, charPersonality, name
     const isJailbreakPromptDisabled = promptManager.isPromptDisabledForActiveCharacter('jailbreak');
     if (jailbreakPromptOverride && jailbreakPrompt && jailbreakPrompt.forbid_overrides !== true && !isJailbreakPromptDisabled) {
         const jbOriginalContent = jailbreakPrompt.content;
-        jailbreakPrompt.content = jailbreakPromptOverride;
-        const jbReplacement = promptManager.preparePrompt(jailbreakPrompt, jbOriginalContent);
+        // Same copy-on-write protection as the main prompt override above.
+        const jbOverridePrompt = new Prompt(jailbreakPrompt);
+        jbOverridePrompt.content = jailbreakPromptOverride;
+        const jbReplacement = promptManager.preparePrompt(jbOverridePrompt, jbOriginalContent);
         prompts.override(jbReplacement, prompts.index('jailbreak'));
     }
 

@@ -10,6 +10,14 @@ import { initRegisterMacros, macros as macroSystem } from './macros/macro-system
 import { power_user } from './power-user.js';
 
 /**
+ * Sentinel value for environment macros whose raw syntax must be preserved
+ * instead of being replaced (e.g. {{original}} when no original source is
+ * available for the current evaluation run).
+ * @type {unique symbol}
+ */
+export const MACRO_PRESERVE_TOKEN = Symbol('MACRO_PRESERVE_TOKEN');
+
+/**
  * @typedef Macro
  * @property {RegExp} regex - Regular expression to match the macro
  * @property {(substring: string, ...args: any[]) => string} replace - Function to replace the macro
@@ -682,8 +690,13 @@ export function evaluateMacros(content, env, postProcessFn) {
         if (!Object.hasOwn(env, varName)) continue;
 
         const envRegex = new RegExp(`{{${escapeRegex(varName)}}}`, 'gi');
-        const envReplace = () => {
+        const envReplace = (match) => {
             const param = env[varName];
+            // A preserve marker keeps the raw macro syntax (e.g. {{original}}
+            // when no source value is available for this evaluation run).
+            if (param === MACRO_PRESERVE_TOKEN) {
+                return match;
+            }
             const value = MacrosParser.sanitizeMacroValue(typeof param === 'function' ? param(nonce) : param);
             return value;
         };

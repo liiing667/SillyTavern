@@ -148,6 +148,12 @@ class MacroEnvBuilder {
                 originalSubstituted = true;
                 return ctx.original;
             };
+        } else {
+            // No original source was provided for this evaluation run. Expose a
+            // marker flag that the {{original}} macro handler checks to keep the
+            // raw macro syntax instead of erasing the initial role content.
+            env.functions.originalUnavailable = true;
+            env.functions.original = () => '';
         }
         env.functions.postProcess = typeof ctx.postProcessFn === 'function' ? ctx.postProcessFn : (x) => x;
 

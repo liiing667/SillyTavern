@@ -129,9 +129,9 @@ test.describe('MacroEnvBuilder', () => {
         });
     });
 
-    test('does not expose original helper when original is not a string', async ({ page }) => {
-        const hasFn = await page.evaluate(async () => {
-            /** @type {import('../../public/scripts/macros/engine/MacroEnvBuilder.js')} */
+    test('flags original as unavailable when original is not a string', async ({ page }) => {
+        const result = await page.evaluate(async () => {
+            /** @type {import('../../public/scripts/macros/engine/MacroEnvBuilder.js').MacroEnvRawContext} */
             const { MacroEnvBuilder } = await import('./scripts/macros/engine/MacroEnvBuilder.js');
 
             /** @type {import('../../public/scripts/macros/engine/MacroEnvBuilder.js').MacroEnvRawContext} */
@@ -141,10 +141,18 @@ test.describe('MacroEnvBuilder', () => {
             };
 
             const env = MacroEnvBuilder.buildFromRawEnv(ctx);
-            return typeof env.functions?.original === 'function';
+            return {
+                hasFn: typeof env.functions?.original === 'function',
+                unavailable: env.functions?.originalUnavailable === true,
+                value: typeof env.functions?.original === 'function' ? env.functions.original() : null,
+            };
         });
 
-        expect(hasFn).toBe(false);
+        expect(result).toEqual({
+            hasFn: true,
+            unavailable: true,
+            value: '',
+        });
     });
 
     test('uses groupOverride string for all group-related name fields', async ({ page }) => {
