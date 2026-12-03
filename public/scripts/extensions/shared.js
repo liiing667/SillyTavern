@@ -6,6 +6,7 @@ import { SECRET_KEYS, secret_state } from '../secrets.js';
 import { textgen_types, textgenerationwebui_settings } from '../textgen-settings.js';
 import { getTokenCountAsync } from '../tokenizers.js';
 import { createThumbnail, isValidUrl } from '../utils.js';
+import { normalizeFieldValue } from './connection-manager/profile-utils.js';
 
 /**
  * Generates a caption for an image using a multimodal model.
@@ -456,7 +457,13 @@ export class ConnectionManagerRequestService {
                         pollinations_endpoint: profile['api-url'],
                         reverse_proxy: proxyPreset?.url,
                         proxy_password: proxyPreset?.password,
-                        custom_prompt_post_processing: profile['prompt-post-processing'],
+                        // Normalize again at the request boundary: an empty or
+                        // 'none' value must be sent as a real empty string (or
+                        // omitted), never as the literal sentinel 'none'.
+                        custom_prompt_post_processing: normalizeFieldValue(
+                            'prompt-post-processing',
+                            profile['prompt-post-processing'],
+                        ) ?? '',
                         ...overridePayload,
                     }, {
                         presetName: includePreset ? profile.preset : undefined,

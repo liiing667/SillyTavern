@@ -19,74 +19,28 @@ import { performFuzzySearch } from '/scripts/power-user.js';
 import { StreamingDisplay } from '/scripts/streaming-display.js';
 import { ConnectionManagerRequestService } from '../shared.js';
 import { formatReasoning } from '/scripts/reasoning.js';
+import {
+    ALLOW_EMPTY,
+    CC_COMMANDS,
+    FANCY_NAMES,
+    NONE,
+    EMPTY,
+    TC_COMMANDS,
+    cleanUpProfileForMode,
+    cloneProfile,
+    normalizeFieldValue,
+    normalizeProfile,
+    normalizeProfiles,
+    shouldApplyField,
+    shouldRecordField,
+    validateProfileName,
+} from './profile-utils.js';
 
 const MODULE_NAME = 'connection-manager';
-const NONE = '<None>';
-const EMPTY = '<Empty>';
 
 const DEFAULT_SETTINGS = {
     profiles: [],
     selectedProfile: null,
-};
-
-// Commands that can record an empty value into the profile
-const ALLOW_EMPTY = [
-    'stop-strings',
-    'start-reply-with',
-];
-
-const CC_COMMANDS = [
-    'api',
-    'preset',
-    // Do not fix; CC needs to set the API twice because it could be overridden by the preset
-    'api',
-    'api-url',
-    'model',
-    'proxy',
-    'stop-strings',
-    'start-reply-with',
-    'reasoning-template',
-    'prompt-post-processing',
-    'secret-id',
-    'regex-preset',
-];
-
-const TC_COMMANDS = [
-    'api',
-    'preset',
-    'api-url',
-    'model',
-    'sysprompt',
-    'sysprompt-state',
-    'instruct',
-    'context',
-    'instruct-state',
-    'tokenizer',
-    'stop-strings',
-    'start-reply-with',
-    'reasoning-template',
-    'secret-id',
-    'regex-preset',
-];
-
-const FANCY_NAMES = {
-    'api': 'API',
-    'api-url': 'Server URL',
-    'preset': 'Settings Preset',
-    'model': 'Model',
-    'proxy': 'Proxy Preset',
-    'sysprompt-state': 'Use System Prompt',
-    'sysprompt': 'System Prompt Name',
-    'instruct-state': 'Instruct Mode',
-    'instruct': 'Instruct Template',
-    'context': 'Context Template',
-    'tokenizer': 'Tokenizer',
-    'stop-strings': 'Custom Stopping Strings',
-    'start-reply-with': 'Start Reply With',
-    'reasoning-template': 'Reasoning Template',
-    'prompt-post-processing': 'Prompt Post-Processing',
-    'secret-id': 'Secret',
-    'regex-preset': 'Regex Preset',
 };
 
 /**
@@ -214,20 +168,30 @@ function findProfileByName(value) {
  */
 async function readProfileFromCommands(mode, profile, cleanUp = false) {
     const commands = mode === 'cc' ? CC_COMMANDS : TC_COMMANDS;
-    const opposingCommands = mode === 'cc' ? TC_COMMANDS : CC_COMMANDS;
     const excludeList = Array.isArray(profile.exclude) ? profile.exclude : [];
     for (const command of commands) {
         try {
             if (excludeList.includes(command)) {
+                delete profile[command];
                 continue;
             }
 
-            const allowEmpty = ALLOW_EMPTY.includes(command);
             const args = getNamedArguments();
             const result = await SlashCommandParser.commands[command].callback(args, '');
-            if (result || (allowEmpty && result === '')) {
-                profile[command] = result;
+
+            if (!shouldRecordField(command, result)) {
+                // The command reported an empty/unset value: make sure no stale
+                // value from a previous save survives on the profile.
+                delete profile[command];
                 continue;
+            }
+
+            // Normalize so 'none' / '<None>' can never be stored as a literal value.
+            const normalized = normalizeFieldValue(command, result);
+            if (normalized === undefined) {
+                delete profile[command];
+            } else {
+                profile[command] = normalized;
             }
         } catch (error) {
             console.error(`Failed to execute command: ${command}`, error);
@@ -235,18 +199,7 @@ async function readProfileFromCommands(mode, profile, cleanUp = false) {
     }
 
     if (cleanUp) {
-        for (const command of commands) {
-            if (command.endsWith('-state') && profile[command] === 'false') {
-                delete profile[command.replace('-state', '')];
-            }
-        }
-        for (const command of opposingCommands) {
-            if (commands.includes(command)) {
-                continue;
-            }
-
-            delete profile[command];
-        }
+        cleanUpProfileForMode(profile, mode);
     }
 }
 
@@ -297,13 +250,9 @@ async function createConnectionProfile(forceName = null) {
         return null;
     }
     name = DOMPurify.sanitize(String(name));
-    if (!name) {
-        toastr.error('Name cannot be empty.');
-        return null;
-    }
-
-    if (isNameTaken(name) || name === NONE) {
-        toastr.error('A profile with the same name already exists.');
+    const nameValidation = validateProfileName(name, extension_settings.connectionManager.profiles);
+    if (!nameValidation.valid) {
+        toastr.error(nameValidation.error);
         return null;
     }
 
@@ -314,7 +263,9 @@ async function createConnectionProfile(forceName = null) {
     }
 
     profile.name = String(name);
-    return profile;
+    // Final normalization guarantees the persisted profile has no mixed or
+    // sentinel fields even if a command returned an unexpected value.
+    return normalizeProfile(profile);
 }
 
 /**
@@ -354,9 +305,8 @@ async function deleteConnectionProfile() {
  */
 function makeFancyProfile(profile) {
     return Object.entries(FANCY_NAMES).reduce((acc, [key, value]) => {
-        const allowEmpty = ALLOW_EMPTY.includes(key);
         if (!profile[key]) {
-            if (profile[key] === '' && allowEmpty) {
+            if (profile[key] === '' && ALLOW_EMPTY.includes(key)) {
                 acc[value] = EMPTY;
             }
             return acc;
@@ -408,12 +358,11 @@ async function applyConnectionProfile(profile) {
         }
 
         const argument = profile[command];
-        const allowEmpty = ALLOW_EMPTY.includes(command);
-        if (!argument && !(allowEmpty && argument === '')) {
+        if (!shouldApplyField(command, argument)) {
             continue;
         }
         try {
-            const args = getNamedArguments(allowEmpty ? { force: 'true' } : {});
+            const args = getNamedArguments(ALLOW_EMPTY.includes(command) ? { force: 'true' } : {});
             await SlashCommandParser.commands[command].callback(args, argument);
         } catch (error) {
             console.error(`Failed to execute command: ${command} ${argument}`, error);
@@ -424,13 +373,55 @@ async function applyConnectionProfile(profile) {
 }
 
 /**
- * Updates the selected connection profile.
- * @param {ConnectionProfile} profile Connection profile
- * @returns {Promise<void>}
+ * Rebuild a profile from the current commands without mutating the stored one
+ * until the whole read succeeds. A command failure therefore can never leave
+ * a half-written (mixed) profile behind, and the previous valid profile stays
+ * intact for the next save attempt.
+ * @param {ConnectionProfile} profile Existing (valid) connection profile
+ * @returns {Promise<ConnectionProfile|null>} A fully rebuilt profile, or null on failure
  */
-async function updateConnectionProfile(profile) {
-    profile.mode = main_api === 'openai' ? 'cc' : 'tc';
-    await readProfileFromCommands(profile.mode, profile, true);
+async function buildUpdatedProfile(profile) {
+    const mode = main_api === 'openai' ? 'cc' : 'tc';
+    // Keep the identity fields; everything command-driven is rebuilt from scratch.
+    const candidate = normalizeProfile({
+        id: profile.id,
+        mode,
+        name: profile.name,
+        exclude: Array.isArray(profile.exclude) ? profile.exclude : [],
+    });
+    if (!candidate) {
+        return null;
+    }
+
+    try {
+        await readProfileFromCommands(mode, candidate, true);
+    } catch (error) {
+        console.error('Failed to rebuild connection profile, keeping the previous valid profile.', error);
+        return null;
+    }
+
+    const normalized = normalizeProfile(candidate);
+    if (!normalized) {
+        return null;
+    }
+    return normalized;
+}
+
+/**
+ * Replace a stored profile in place (same array position/identity) with a new
+ * normalized snapshot. Mutating the existing entry instead of deleting and
+ * re-pushing keeps concurrent readers (other tabs, dropdowns, event listeners)
+ * pointing at a consistent object.
+ * @param {ConnectionProfile} target Stored profile to overwrite
+ * @param {ConnectionProfile} replacement Normalized profile to commit
+ * @returns {void}
+ */
+function commitProfile(target, replacement) {
+    // Remove every schema key currently present, then copy the normalized set.
+    for (const key of Object.keys(target)) {
+        delete target[key];
+    }
+    Object.assign(target, replacement);
 }
 
 /**
@@ -704,6 +695,16 @@ export async function init() {
         }
     }
 
+    // Normalize profiles loaded from disk (or imported settings) so legacy
+    // sentinel values like 'none' and mixed-mode fields are repaired once,
+    // at load time, instead of leaking into requests and subsequent saves.
+    const loadedProfiles = normalizeProfiles(extension_settings.connectionManager.profiles);
+    const selectedId = extension_settings.connectionManager.selectedProfile;
+    extension_settings.connectionManager.profiles = loadedProfiles;
+    if (selectedId && !loadedProfiles.some(p => p.id === selectedId)) {
+        extension_settings.connectionManager.selectedProfile = null;
+    }
+
     const container = document.getElementById('rm_api_block');
     const settings = await renderExtensionTemplateAsync(MODULE_NAME, 'settings');
     container.insertAdjacentHTML('afterbegin', settings);
@@ -789,8 +790,14 @@ export async function init() {
             console.log('No profile selected');
             return;
         }
-        const oldProfile = structuredClone(profile);
-        await updateConnectionProfile(profile);
+        const oldProfile = cloneProfile(profile);
+        const rebuilt = await buildUpdatedProfile(profile);
+        if (!rebuilt) {
+            // Keep the previous valid profile; do not emit an update or save.
+            toastr.error(t`Connection profile update failed; the previous valid profile was kept.`);
+            return;
+        }
+        commitProfile(profile, rebuilt);
         await renderDetailsContent(detailsContent);
         saveSettingsDebounced();
         await eventSource.emit(event_types.CONNECTION_PROFILE_UPDATED, oldProfile, profile);
@@ -843,13 +850,9 @@ export async function init() {
             return;
         }
         newName = DOMPurify.sanitize(String(newName));
-        if (!newName) {
-            toastr.error('Name cannot be empty.');
-            return;
-        }
-
-        if (profile.name !== newName && extension_settings.connectionManager.profiles.some(p => p.name === newName)) {
-            toastr.error('A profile with the same name already exists.');
+        const nameValidation = validateProfileName(newName, extension_settings.connectionManager.profiles, profile.id);
+        if (!nameValidation.valid) {
+            toastr.error(nameValidation.error);
             return;
         }
 
@@ -857,22 +860,42 @@ export async function init() {
             return Object.entries(FANCY_NAMES).find(x => x[1] === String($(this).val()))?.[0];
         }).get();
 
-        const oldProfile = structuredClone(profile);
-        if (newExcludeList.length !== profile.exclude.length || !newExcludeList.every(e => profile.exclude.includes(e))) {
-            profile.exclude = newExcludeList;
-            for (const command of newExcludeList) {
-                delete profile[command];
+        const oldProfile = cloneProfile(profile);
+        const renameOnly = profile.name !== newName;
+        const excludeChanged = newExcludeList.length !== profile.exclude.length
+            || !newExcludeList.every(e => profile.exclude.includes(e));
+        if (excludeChanged || saveChanges || renameOnly) {
+            // Stage all edits on a normalized copy and only commit when the
+            // rebuild succeeds, so a failed save cannot corrupt the old profile.
+            const staged = normalizeProfile({
+                ...profile,
+                name: newName,
+                exclude: newExcludeList,
+            });
+            if (!staged) {
+                toastr.error(t`Connection profile update failed; the previous valid profile was kept.`);
+                return;
             }
             if (saveChanges) {
-                await updateConnectionProfile(profile);
-            } else {
+                await readProfileFromCommands(staged.mode, staged, true);
+                const rebuilt = normalizeProfile(staged);
+                if (!rebuilt) {
+                    toastr.error(t`Connection profile update failed; the previous valid profile was kept.`);
+                    return;
+                }
+                commitProfile(profile, rebuilt);
+            } else if (excludeChanged) {
+                commitProfile(profile, staged);
                 toastr.info('Press "Update" to record them into the profile.', 'Included settings list updated');
+            } else {
+                // Rename only: staged already carries the validated new name
+                // and normalizeProfile guarantees no other field changed.
+                commitProfile(profile, staged);
             }
         }
 
         if (profile.name !== newName) {
             toastr.success('Connection profile renamed.');
-            profile.name = newName;
         }
 
         saveSettingsDebounced();
@@ -1008,8 +1031,13 @@ export async function init() {
                 toastr.warning('No profile selected.');
                 return '';
             }
-            const oldProfile = structuredClone(profile);
-            await updateConnectionProfile(profile);
+            const oldProfile = cloneProfile(profile);
+            const rebuilt = await buildUpdatedProfile(profile);
+            if (!rebuilt) {
+                toastr.error(t`Connection profile update failed; the previous valid profile was kept.`);
+                return '';
+            }
+            commitProfile(profile, rebuilt);
             await renderDetailsContent(detailsContent);
             saveSettingsDebounced();
             await eventSource.emit(event_types.CONNECTION_PROFILE_UPDATED, oldProfile, profile);

@@ -3575,7 +3575,11 @@ export function initDefaultSlashCommands() {
         callback: (_args, value) => {
             const stringValue = String(value ?? '').trim().toLowerCase();
             if (!stringValue) {
-                return oai_settings.custom_prompt_post_processing || 'none';
+                // Return the real stored value (an empty string when "None" is
+                // selected) instead of the 'none' display sentinel, so callers
+                // like the connection manager persist an empty configuration
+                // rather than the literal string 'none'.
+                return oai_settings.custom_prompt_post_processing || '';
             }
 
             const validValues = promptPostProcessingEnumProvider().map(option => option.value);
@@ -3583,7 +3587,8 @@ export function initDefaultSlashCommands() {
                 throw new Error(t`Invalid value "${stringValue}". Valid values are: ${validValues.join(', ')}`);
             }
 
-            // 'none' value must be coerced to an empty string
+            // 'none' is the enum display value of the empty option and must be
+            // coerced to a real empty string before it is stored or sent.
             oai_settings.custom_prompt_post_processing = stringValue === 'none' ? '' : stringValue;
             $('#custom_prompt_post_processing').val(oai_settings.custom_prompt_post_processing);
             saveSettingsDebounced();

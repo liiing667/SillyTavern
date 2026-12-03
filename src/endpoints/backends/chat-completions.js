@@ -2243,7 +2243,11 @@ router.post('/generate', async function (request, response) {
     try {
         if (!request.body) return response.status(400).send({ error: true });
 
-        const postProcessingType = request.body.custom_prompt_post_processing;
+        // 'none' is a display-only sentinel for the empty option; treat it as
+        // the absence of post-processing instead of an unknown processing type.
+        const postProcessingType = request.body.custom_prompt_post_processing === 'none'
+            ? ''
+            : request.body.custom_prompt_post_processing;
         if (Array.isArray(request.body.messages) && postProcessingType) {
             console.info('Applying custom prompt post-processing of type', postProcessingType);
             request.body.messages = postProcessPrompt(
